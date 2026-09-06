@@ -1,0 +1,20 @@
+[
+  {
+    "path": "gii/gg_full.xml",
+    "adapter": "gii",
+    "rank": "binding_law",
+    "doc_id": "gg_full"
+  },
+  {
+    "path": "gii/gg_sample.xml",
+    "adapter": "gii",
+    "rank": "binding_law",
+    "doc_id": "gg"
+  },
+  {
+    "path": "gii/draft_amendment_sample.xml",
+    "adapter": "gii",
+    "rank": "draft",
+    "doc_id": "draft_demo"
+  }
+]
