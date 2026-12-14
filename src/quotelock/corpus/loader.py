@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
-import sys
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree.ElementTree import ParseError
 
 from quotelock.corpus import db
 from quotelock.corpus.gii import parse_gii_xml
@@ -23,20 +25,17 @@ def default_paths(root: Path | None = None) -> tuple[Path, Path]:
 
 def load_manifest(sources: Path) -> list[dict]:
     manifest = sources / "manifest.json"
-    if manifest.exists():
-        return json.loads(manifest.read_text(encoding="utf-8"))
-    # discover XML under sources/gii/
-    entries = []
-    gii = sources / "gii"
-    if gii.is_dir():
-        for path in sorted(gii.rglob("*.xml")):
-            entries.append(
-                {
-                    "path": str(path.relative_to(sources)),
-                    "adapter": "gii",
-                    "rank": "binding_law",
-                }
-            )
+    if not manifest.is_file() or not manifest.resolve().is_relative_to(sources.resolve()):
+        raise SystemExit(f"missing {manifest}: every document needs an explicit rank")
+    entries = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit(f"{manifest} must list at least one source")
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise ValueError(f"invalid source entry in {manifest}")
+        if not isinstance(entry.get("rank"), str) or not entry["rank"]:
+            raise ValueError(f"{entry['path']} needs an explicit rank")
+        require_rank(entry["rank"])
     return entries
 
 
@@ -47,66 +46,64 @@ def build_corpus(
     min_documents: int = MIN_DOCUMENTS,
     min_passages: int = MIN_PASSAGES,
 ) -> dict:
-    """Build SQLite corpus from sources/. Raises SystemExit on truncated corpus."""
+    """Build and validate a sibling database, then publish it in one rename."""
+    sources = sources.resolve()
     if not sources.is_dir():
         raise SystemExit(f"sources/ missing: {sources}")
 
     entries = load_manifest(sources)
-    if not entries:
-        raise SystemExit(
-            f"no sources found under {sources}; refuse to build empty corpus"
-        )
-
-    if db_path.exists():
-        db_path.unlink()
-    conn = db.connect(db_path)
-
-    n_docs = 0
-    n_passages = 0
+    db_path.parent.mkdir(parents=True, exist_ok=True)
     ranks_seen: dict[str, int] = {}
+    seen: set[str] = set()
 
-    for entry in entries:
-        rel = entry["path"]
-        path = sources / rel
-        if not path.exists():
-            raise SystemExit(f"manifest entry missing on disk: {path}")
-        adapter = entry.get("adapter", "gii")
-        rank_code = entry.get("rank", "binding_law")
-        require_rank(rank_code)  # refuse ingest without valid rank
+    with TemporaryDirectory(dir=db_path.parent, prefix=".corpus-") as tmp:
+        pending = Path(tmp) / "corpus.db"
+        with closing(db.connect(pending)) as conn:
+            for entry in entries:
+                rel = Path(entry["path"])
+                path = (sources / rel).resolve()
+                if rel.is_absolute() or not path.is_relative_to(sources):
+                    raise ValueError(f"expected a path under sources/: {rel}")
+                if not path.is_file():
+                    raise SystemExit(f"manifest entry missing on disk: {path}")
+                if entry.get("adapter", "gii") != "gii":
+                    raise SystemExit(f"unknown adapter {entry['adapter']!r}")
 
-        if adapter != "gii":
-            raise SystemExit(f"unknown adapter {adapter!r}")
+                rank = entry["rank"]
+                try:
+                    parsed = parse_gii_xml(path, rank_code=rank, doc_id=entry.get("doc_id"))
+                except ParseError as exc:
+                    raise ValueError(f"invalid XML in {rel}: {exc}") from exc
+                doc = parsed["document"]
+                if doc["doc_id"] in seen:
+                    raise ValueError(f"duplicate document id: {doc['doc_id']}")
+                if not parsed["passages"]:
+                    raise SystemExit(f"corpus implausibly small: no passages in {rel}")
+                seen.add(doc["doc_id"])
+                doc["source_path"] = str(rel)
+                db.upsert_document(conn, doc)
+                for passage in parsed["passages"]:
+                    db.upsert_passage(conn, passage)
+                ranks_seen[rank] = ranks_seen.get(rank, 0) + 1
 
-        parsed = parse_gii_xml(
-            path, rank_code=rank_code, doc_id=entry.get("doc_id")
-        )
-        db.upsert_document(conn, parsed["document"])
-        for passage in parsed["passages"]:
-            db.upsert_passage(conn, passage)
-            n_passages += 1
-        n_docs += 1
-        ranks_seen[rank_code] = ranks_seen.get(rank_code, 0) + 1
+            conn.commit()
+        # Check the committed store as a reader. Upserts may collapse repeated passages.
+        with closing(db.open_corpus(pending)) as checked:
+            n_docs = db.count_documents(checked)
+            n_passages = db.count_passages(checked)
+            if n_docs < min_documents or n_passages < min_passages:
+                raise SystemExit(
+                    f"corpus implausibly small: {n_docs} documents, {n_passages} passages "
+                    f"(min {min_documents}/{min_passages}); aborting."
+                )
+        pending.replace(db_path)
 
-    conn.commit()
-
-    if n_docs < min_documents or n_passages < min_passages:
-        conn.close()
-        if db_path.exists():
-            db_path.unlink()
-        raise SystemExit(
-            f"corpus implausibly small: {n_docs} documents, {n_passages} passages "
-            f"(min {min_documents}/{min_passages}); aborting. "
-            "A half-built corpus answers 'not covered' while looking healthy."
-        )
-
-    stats = {
+    return {
         "documents": n_docs,
         "passages": n_passages,
         "ranks": ranks_seen,
         "db": str(db_path),
     }
-    conn.close()
-    return stats
 
 
 def main(argv: list[str] | None = None) -> int:

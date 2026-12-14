@@ -6,14 +6,13 @@ Constraints:
 - tasked to refute; tie loses
 - may not change rank
 
-When no model API is configured, a deterministic stub applies a strict
-substring refute: keep index only if the sentence's anchors appear in
-that passage; otherwise not covered. The out-of-list path is always tested.
+The offline stub requires one unambiguous literal sentence or list item.
+It cannot establish semantic support for paraphrases.
 """
 
 from __future__ import annotations
 
-import os
+from copy import deepcopy
 import re
 from typing import Any, Protocol
 
@@ -28,31 +27,27 @@ class RefuteModel(Protocol):
 
 
 class StubRefuteModel:
-    """Deterministic refute stub — no network.
-
-    Returns the first passage index whose text contains a strong overlap
-    with the sentence; otherwise None (not covered). Never invents.
-    """
+    """Compare complete units of text. Word overlap can silently swap list values."""
 
     def choose_index(self, sentence: str, passages: list[dict[str, Any]]) -> int | None:
-        if not passages:
+        claim = " ".join(sentence.split())
+        if not any(c.isalpha() for c in claim):
             return None
-        # Extract content words (≥4 chars)
-        words = [w.lower() for w in re.findall(r"[A-Za-zÄÖÜäöüß0-9§]{4,}", sentence)]
-        if not words:
-            return None
-        best_i = None
-        best_score = 0
-        for i, p in enumerate(passages):
-            text = (p.get("text") or "").lower()
-            score = sum(1 for w in words if w.lower() in text)
-            if score > best_score:
-                best_score = score
-                best_i = i
-        # refute bias: require majority of content words
-        if best_i is None or best_score < max(1, len(words) // 2):
-            return None
-        return best_i
+
+        # A GII paragraph can begin with "(1)". Numbered list items such as
+        # "1. 347 Euro …, 2. 599 Euro …" use a comma before the next marker.
+        # Keep every number and qualifier intact, including a trailing negation.
+        start = r"(?:^|[.!?] )(?:\(\d+[a-z]?\) )?"
+        end = r"(?= |$)" if claim.endswith(("?", "!")) else r"(?=$|\.(?: |$)|[,;] \d+\. )"
+        literal = re.compile(start + re.escape(claim.removesuffix(".")) + end)
+        match = None
+        for i, passage in enumerate(passages):
+            text = " ".join((passage.get("text") or "").split())
+            if literal.search(text):
+                if match is not None:
+                    return None  # two passages match, regardless of presentation order
+                match = i
+        return match
 
 
 class ForcedIndexModel:
@@ -66,9 +61,7 @@ class ForcedIndexModel:
 
 
 def get_model() -> RefuteModel:
-    """Optional real model via env; default stub."""
-    # Interface reserved for future API; no key required for stub.
-    _ = os.environ.get("QUOTELOCK_MODEL_API_KEY")
+    """Only the deterministic offline checker ships here."""
     return StubRefuteModel()
 
 
@@ -85,21 +78,30 @@ def refute(
     if finding.get("outcome") == "derived_arithmetic":
         return finding
 
+    # A declined choice carries no selected quotation or rank. Candidate ranks
+    # remain visible on their original passages for inspection.
+    finding.pop("quotation", None)
+    finding["rank"] = None
     passages = finding.get("passages") or []
+    if finding.get("truncated"):
+        finding["outcome"] = OUTCOME_NOT_COVERED
+        finding["note"] = "not covered (too many candidates to rule out a tie)"
+        finding["chosen_index"] = None
+        return finding
     if not passages:
         finding["outcome"] = OUTCOME_NOT_COVERED
         finding["note"] = "not covered (nothing to refute against)"
         finding["chosen_index"] = None
         return finding
 
-    raw_index = model.choose_index(finding["sentence"], passages)
+    # A model may choose an index, never edit the evidence or extend the list.
+    raw_index = model.choose_index(finding["sentence"], deepcopy(passages))
 
     # Out-of-list or None → not covered
-    if raw_index is None or not isinstance(raw_index, int):
+    if type(raw_index) is not int:  # Python booleans also satisfy isinstance(x, int)
         finding["outcome"] = OUTCOME_NOT_COVERED
         finding["note"] = "not covered (model declined / tie loses)"
-        finding["chosen_index"] = raw_index
-        finding["passages"] = passages  # still show what was presented
+        finding["chosen_index"] = None
         return finding
 
     if raw_index < 0 or raw_index >= len(passages):

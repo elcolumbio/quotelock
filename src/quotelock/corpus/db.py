@@ -7,6 +7,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterable
 
+from quotelock.ranks import require_rank
+
 
 SCHEMA = """
 PRAGMA busy_timeout=30000;
@@ -44,6 +46,7 @@ def text_fingerprint(text: str) -> str:
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
+    """Create or update a store. Readers should use open_corpus instead."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
@@ -53,7 +56,49 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+def _require_content(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT 1 FROM passages JOIN documents USING (doc_id) LIMIT 1"
+    ).fetchone()
+    if row is None:
+        raise sqlite3.DatabaseError("empty corpus: no searchable passages")
+
+
+def open_corpus(path: Path | str) -> sqlite3.Connection:
+    """Open an existing corpus read-only. Never create an empty store on a miss."""
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=30)
+    conn.row_factory = sqlite3.Row
+    try:
+        _require_content(conn)
+        for doc in conn.execute(
+            "SELECT doc_id, rank_code, rank_label, rank_numeric, rank_binds, "
+            "EXISTS (SELECT 1 FROM passages p WHERE p.doc_id = d.doc_id) AS populated "
+            "FROM documents d"
+        ):
+            if not doc["populated"]:
+                raise sqlite3.DatabaseError(f"no passages for {doc['doc_id']}")
+            try:
+                rank = require_rank(doc["rank_code"])
+            except ValueError as exc:
+                raise sqlite3.DatabaseError(str(exc)) from exc
+            if (doc["rank_label"], doc["rank_numeric"], doc["rank_binds"]) != (
+                rank.label, rank.numeric, rank.binds
+            ):
+                raise sqlite3.DatabaseError(f"inconsistent rank for {doc['doc_id']}")
+    except sqlite3.Error:
+        conn.close()
+        raise
+    return conn
+
+
 def upsert_document(conn: sqlite3.Connection, doc: dict[str, Any]) -> None:
+    rank = require_rank(doc.get("rank_code"))
+    existing = conn.execute(
+        "SELECT rank_code FROM documents WHERE doc_id = ?", (doc["doc_id"],)
+    ).fetchone()
+    if existing is not None and existing[0] != rank.code:
+        raise ValueError(f"cannot change the rank of {doc['doc_id']}")
     conn.execute(
         """
         INSERT INTO documents (
@@ -65,10 +110,6 @@ def upsert_document(conn: sqlite3.Connection, doc: dict[str, Any]) -> None:
             source_path=excluded.source_path,
             source_url=excluded.source_url,
             stand=excluded.stand,
-            rank_code=excluded.rank_code,
-            rank_label=excluded.rank_label,
-            rank_numeric=excluded.rank_numeric,
-            rank_binds=excluded.rank_binds,
             fingerprint=excluded.fingerprint
         """,
         (
@@ -77,10 +118,10 @@ def upsert_document(conn: sqlite3.Connection, doc: dict[str, Any]) -> None:
             doc["source_path"],
             doc.get("source_url"),
             doc.get("stand"),
-            doc["rank_code"],
-            doc["rank_label"],
-            doc.get("rank_numeric"),
-            doc["rank_binds"],
+            rank.code,
+            rank.label,
+            rank.numeric,
+            rank.binds,
             doc["fingerprint"],
         ),
     )
@@ -118,12 +159,12 @@ def count_passages(conn: sqlite3.Connection) -> int:
 def lookup_by_anchors(
     conn: sqlite3.Connection, anchors: Iterable[str], limit: int = 20
 ) -> list[dict[str, Any]]:
-    """Deterministic lexical lookup: passage must contain each anchor as substring."""
+    """Find up to limit passages containing all literal anchors."""
+    _require_content(conn)
     anchors = [a for a in anchors if a]
-    if not anchors:
+    if not anchors or limit <= 0:
         return []
-    # Start from first anchor, filter in Python for remaining (small corpora)
-    like = f"%{anchors[0]}%"
+    # Stream all first-anchor candidates. Only complete literal matches spend the limit.
     rows = conn.execute(
         """
         SELECT p.coordinate, p.doc_id, p.text, p.text_fingerprint, p.link,
@@ -131,15 +172,16 @@ def lookup_by_anchors(
                d.source_url, d.stand
         FROM passages p
         JOIN documents d ON d.doc_id = p.doc_id
-        WHERE p.text LIKE ?
-        LIMIT ?
+        WHERE instr(p.text, ?) > 0
+        ORDER BY p.coordinate, p.text_fingerprint
         """,
-        (like, limit * 5),
-    ).fetchall()
+        (anchors[0],),
+    )
+    remaining = anchors[1:]
     out = []
     for row in rows:
         text = row["text"]
-        if all(a in text for a in anchors[1:]):
+        if all(a in text for a in remaining):
             out.append(dict(row))
             if len(out) >= limit:
                 break

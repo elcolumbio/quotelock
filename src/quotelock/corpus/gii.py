@@ -55,7 +55,7 @@ def _text_of(el: ET.Element, *, skip_structural: bool = True) -> str:
 def parse_gii_xml(
     path: Path,
     *,
-    rank_code: str = "binding_law",
+    rank_code: str,
     doc_id: str | None = None,
 ) -> dict[str, Any]:
     """Parse one GII-style XML file into a document + passages."""
@@ -75,7 +75,9 @@ def parse_gii_xml(
             continue
         # namespace coordinate by doc_id so multiple snapshots of the same act do not collide
         coord = f"{slug}:{coord.split(':', 1)[-1]}"
-        link = f"{GII_BASE}/{jurabk.lower()}/{section_slug}.html"
+        link = f"{GII_BASE}/{jurabk.lower()}/"
+        if section_slug:
+            link += f"{section_slug}.html"
         passages.append(
             {
                 "coordinate": coord,
@@ -173,7 +175,7 @@ def _iter_sections(
             text = _text_of(el)
 
         if not enbez:
-            enbez = f"n{len(list(_)):01d}" if False else "sec"
+            continue
         # build stable coordinate
         coord = f"{jurabk}:{enbez}"
         slug = _section_slug(enbez)
@@ -233,9 +235,9 @@ def _paragraph_with_list_boundaries(p: ET.Element) -> str:
 
 
 def _section_slug(enbez: str) -> str:
-    """Approximate GII HTML slug: § 45 → __45."""
-    m = re.search(r"(\d+[a-z]?)", enbez)
-    if m:
-        return f"__{m.group(1)}"
-    safe = re.sub(r"[^\w]+", "_", enbez).strip("_").lower()
-    return f"__{safe}" if safe else "__body"
+    """Articles use art_N. Fall back to the act index for unknown headings."""
+    article = re.fullmatch(r"Art[.]?\s*(\d+[a-z]?)", enbez)
+    if article:
+        return f"art_{article[1]}"
+    section = re.fullmatch(r"§\s*(\d+[a-z]?)", enbez)
+    return f"__{section[1]}" if section else ""

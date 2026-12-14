@@ -32,7 +32,7 @@ def render_index(out: Path, db_path: Path | None = None) -> None:
     docs_html = ""
     passage_count = 0
     if db_path.exists():
-        conn = db.connect(db_path)
+        conn = db.open_corpus(db_path)
         docs = conn.execute(
             "SELECT * FROM documents ORDER BY rank_numeric DESC NULLS LAST, doc_id"
         ).fetchall()

@@ -33,7 +33,7 @@ def _write_xml(path: Path, extra_norm: str = "") -> None:
 def test_insert_paragraph_preserves_coordinate_fingerprint(tmp_path: Path):
     xml1 = tmp_path / "v1.xml"
     _write_xml(xml1)
-    parsed1 = parse_gii_xml(xml1, doc_id="t")
+    parsed1 = parse_gii_xml(xml1, rank_code="binding_law", doc_id="t")
     db_path = tmp_path / "c.db"
     conn = db.connect(db_path)
     db.upsert_document(conn, parsed1["document"])
@@ -64,7 +64,7 @@ def test_insert_paragraph_preserves_coordinate_fingerprint(tmp_path: Path):
   </norm>
 """
     _write_xml(xml2, extra_norm=inserted)
-    parsed2 = parse_gii_xml(xml2, doc_id="t")
+    parsed2 = parse_gii_xml(xml2, rank_code="binding_law", doc_id="t")
     # rebuild passages
     conn.execute("DELETE FROM passages")
     db.upsert_document(conn, parsed2["document"])
@@ -84,7 +84,7 @@ def test_insert_paragraph_preserves_coordinate_fingerprint(tmp_path: Path):
 def test_changed_text_marks_recheck(tmp_path: Path):
     xml1 = tmp_path / "v1.xml"
     _write_xml(xml1)
-    parsed1 = parse_gii_xml(xml1, doc_id="t")
+    parsed1 = parse_gii_xml(xml1, rank_code="binding_law", doc_id="t")
     db_path = tmp_path / "c.db"
     conn = db.connect(db_path)
     db.upsert_document(conn, parsed1["document"])
@@ -118,7 +118,7 @@ def test_changed_text_marks_recheck(tmp_path: Path):
 """,
         encoding="utf-8",
     )
-    parsed2 = parse_gii_xml(xml2, doc_id="t")
+    parsed2 = parse_gii_xml(xml2, rank_code="binding_law", doc_id="t")
     conn.execute("DELETE FROM passages")
     for p in parsed2["passages"]:
         db.upsert_passage(conn, p)

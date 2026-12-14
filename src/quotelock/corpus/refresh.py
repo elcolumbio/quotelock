@@ -1,243 +1,81 @@
-"""Refresh sources/ from the network. The only networked build step.
-
-Fetches a small GII sample and writes it under sources/gii/.
-Produces files ready to commit; does not itself git-commit (Makefile does).
-"""
+"""Refresh the bundled GG snapshot. Leave the reviewed manifest alone."""
 
 from __future__ import annotations
 
 import json
-import ssl
+import sys
 import urllib.error
 import urllib.request
+import urllib.robotparser
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from quotelock.corpus.gii import parse_gii_xml
 
-# Small public GII XML samples (full acts). Prefer short acts for the snapshot.
-GII_SAMPLES = [
-    {
-        "doc_id": "gg",
-        "title": "Grundgesetz (sample)",
-        "rank": "binding_law",
-        # Official XML zip index is heavy; use a single-norm HTML→we store
-        # a hand-shaped XML fixture if fetch fails. Try TOC XML first.
-        "urls": [
-            "https://www.gesetze-im-internet.de/gg/xml.zip",
-        ],
-        "fallback_relative": "gii/gg_sample.xml",
-    },
-]
-
-
+GG_URL = "https://www.gesetze-im-internet.de/gg/xml.zip"
+GG_PATH = "gii/gg_full.xml"
 USER_AGENT = "quotelock/0.1 (+https://github.com/elcolumbio/quotelock; research corpus snapshot)"
 
 
 def _fetch(url: str, dest: Path, timeout: int = 60) -> bool:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    ctx = ssl.create_default_context()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            dest.write_bytes(resp.read())
-        return True
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        print(f"fetch failed for {url}: {exc}")
-        return False
-
-
-def write_minimal_gg_fixture(path: Path) -> None:
-    """Commit-quality minimal GII-shaped XML used when live fetch is heavy/unavailable.
-
-    Text is adapted from publicly available GG wording for fixture purposes;
-    structure mirrors GII <norm>/<metadaten>/<textdaten> so the loader is real.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
-<dokumente>
-  <norm>
-    <metadaten>
-      <jurabk>GG</jurabk>
-      <enbez>Art 1</enbez>
-      <titel>Artikel 1</titel>
-    </metadaten>
-    <textdaten>
-      <text>
-        <Content>
-          <P>(1) Die Würde des Menschen ist unantastbar. Sie zu achten und zu schützen ist Verpflichtung aller staatlichen Gewalt.</P>
-          <P>(2) Das Deutsche Volk bekennt sich darum zu unverletzlichen und unveräußerlichen Menschenrechten als Grundlage jeder menschlichen Gemeinschaft, des Friedens und der Gerechtigkeit in der Welt.</P>
-          <P>(3) Die nachfolgenden Grundrechte binden Gesetzgebung, vollziehende Gewalt und Rechtsprechung als unmittelbar geltendes Recht.</P>
-        </Content>
-      </text>
-    </textdaten>
-  </norm>
-  <norm>
-    <metadaten>
-      <jurabk>GG</jurabk>
-      <enbez>Art 2</enbez>
-      <titel>Artikel 2</titel>
-    </metadaten>
-    <textdaten>
-      <text>
-        <Content>
-          <P>(1) Jeder hat das Recht auf die freie Entfaltung seiner Persönlichkeit, soweit er nicht die Rechte anderer verletzt und nicht gegen die verfassungsmäßige Ordnung oder das Sittengesetz verstößt.</P>
-          <P>(2) Jeder hat das Recht auf Leben und körperliche Unversehrtheit. Die Freiheit der Person ist unverletzlich. In diese Rechte darf nur auf Grund eines Gesetzes eingegriffen werden.</P>
-        </Content>
-      </text>
-    </textdaten>
-  </norm>
-  <norm>
-    <metadaten>
-      <jurabk>GG</jurabk>
-      <enbez>Art 20</enbez>
-      <titel>Artikel 20</titel>
-    </metadaten>
-    <textdaten>
-      <text>
-        <Content>
-          <P>(1) Die Bundesrepublik Deutschland ist ein demokratischer und sozialer Bundesstaat.</P>
-          <P>(2) Alle Staatsgewalt geht vom Volke aus. Sie wird vom Volke in Wahlen und Abstimmungen und durch besondere Organe der Gesetzgebung, der vollziehenden Gewalt und der Rechtsprechung ausgeübt.</P>
-          <P>(3) Die Gesetzgebung ist an die verfassungsmäßige Ordnung, die vollziehende Gewalt und die Rechtsprechung sind an Gesetz und Recht gebunden.</P>
-        </Content>
-      </text>
-    </textdaten>
-  </norm>
-  <norm>
-    <metadaten>
-      <jurabk>GG</jurabk>
-      <enbez>§ 45 Demo</enbez>
-      <titel>Demo-Norm mit Enumeration (suite C1 shape)</titel>
-    </metadaten>
-    <textdaten>
-      <text>
-        <Content>
-          <P>Der Leistungsbetrag beträgt je Kalendermonat</P>
-          <P>
-            <DL>
-              <DT>1.</DT>
-              <DD><LA>347 Euro für Pflegegrad 2,</LA></DD>
-              <DT>2.</DT>
-              <DD><LA>599 Euro für Pflegegrad 3,</LA></DD>
-              <DT>3.</DT>
-              <DD><LA>800 Euro für Pflegegrad 4,</LA></DD>
-              <DT>4.</DT>
-              <DD><LA>990 Euro für Pflegegrad 5.</LA></DD>
-            </DL>
-          </P>
-        </Content>
-      </text>
-    </textdaten>
-  </norm>
-</dokumente>
-""",
-        encoding="utf-8",
+    robots = urllib.robotparser.RobotFileParser()
+    policy = urllib.request.Request(
+        "https://www.gesetze-im-internet.de/robots.txt", headers={"User-Agent": USER_AGENT}
     )
+    try:
+        with urllib.request.urlopen(policy, timeout=timeout) as response:
+            robots.parse(response.read().decode("utf-8-sig").splitlines())
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+    else:
+        if not robots.can_fetch(USER_AGENT, url):
+            raise PermissionError("robots.txt disallows the GG archive")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        dest.write_bytes(response.read())
+    return True
 
 
 def refresh(sources: Path) -> dict:
-    sources.mkdir(parents=True, exist_ok=True)
-    gii = sources / "gii"
-    gii.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads((sources / "manifest.json").read_text(encoding="utf-8"))
+    entries = [doc for doc in manifest if doc["path"] == GG_PATH]
+    if len(entries) != 1 or entries[0].get("rank") != "binding_law":
+        raise ValueError("Expected one explicitly ranked GG snapshot in manifest.json")
+    target = sources / GG_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        archive_path = Path(tmp) / "download.zip"
+        candidate = Path(tmp) / target.name
+        if not _fetch(GG_URL, archive_path):
+            raise OSError("GG download failed")
+        with zipfile.ZipFile(archive_path) as archive:
+            members = [m for m in archive.infolist() if m.filename.lower().endswith(".xml")]
+            if len(members) != 1:
+                raise ValueError("Expected a single XML document in the GG archive")
+            candidate.write_bytes(archive.read(members[0]))
 
-    # Try a tiny real fetch of the GG XML zip; on failure write the fixture.
-    zip_path = gii / "gg.xml.zip"
-    fetched = False
-    for url in GII_SAMPLES[0]["urls"]:
-        if _fetch(url, zip_path):
-            fetched = True
-            break
-
-    sample_xml = gii / "gg_sample.xml"
-    if fetched and zip_path.exists() and zip_path.stat().st_size > 1000:
-        # Extract first few norms if zip works; else fall back
-        try:
-            import zipfile
-
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                names = [n for n in zf.namelist() if n.endswith(".xml")]
-                if names:
-                    # GII ships one big XML; take it and also keep our demo norms
-                    raw_name = names[0]
-                    extracted = gii / "gg_full.xml"
-                    extracted.write_bytes(zf.read(raw_name))
-                    print(f"extracted {raw_name} → {extracted} ({extracted.stat().st_size} bytes)")
-                    # Still write compact sample for offline CI-friendly builds
-        except Exception as exc:  # noqa: BLE001
-            print(f"zip extract failed: {exc}")
-            fetched = False
-
-    # Always ensure the compact sample exists (offline corpus build target)
-    write_minimal_gg_fixture(sample_xml)
-    print(f"wrote fixture sample {sample_xml}")
-
-    # Optional second doc: draft rank example
-    draft = gii / "draft_amendment_sample.xml"
-    draft.write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
-<dokumente>
-  <norm>
-    <metadaten>
-      <jurabk>DRAFT-DEMO</jurabk>
-      <enbez>Art 1</enbez>
-      <titel>Änderungsbefehl</titel>
-    </metadaten>
-    <textdaten>
-      <text>
-        <Content>
-          <P>43. § 45 Absatz 1 Satz 3 und 4 wird gestrichen.</P>
-          <P>Die Streichung dient der Rechtsbereinigung und ist im Übrigen Folge der Neuordnung.</P>
-        </Content>
-      </text>
-    </textdaten>
-  </norm>
-</dokumente>
-""",
-        encoding="utf-8",
-    )
-
-    manifest = [
-        {
-            "path": "gii/gg_sample.xml",
-            "adapter": "gii",
-            "rank": "binding_law",
-            "doc_id": "gg",
-        },
-        {
-            "path": "gii/draft_amendment_sample.xml",
-            "adapter": "gii",
-            "rank": "draft",
-            "doc_id": "draft_demo",
-        },
-    ]
-    # If full GG was extracted, prefer it as additional binding_law source
-    full = gii / "gg_full.xml"
-    if full.exists() and full.stat().st_size > 1000:
-        manifest.insert(
-            0,
-            {
-                "path": "gii/gg_full.xml",
-                "adapter": "gii",
-                "rank": "binding_law",
-                "doc_id": "gg_full",
-            },
-        )
-
-    (sources / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    # Drop large zip from tree if present (keep xml snapshots)
-    if zip_path.exists():
-        zip_path.unlink()
-
-    return {"manifest": manifest, "fetched_live": fetched}
+        # A valid ZIP can still contain the wrong act or an incomplete export.
+        root = ET.parse(candidate).getroot()
+        if root.get("doknr") != "BJNR000010949":
+            raise ValueError("Unexpected GG document identifier")
+        parsed = parse_gii_xml(candidate, rank_code=entries[0]["rank"], doc_id="gg_full")
+        coordinates = {p["coordinate"] for p in parsed["passages"]}
+        if len(coordinates) < 140 or not {"gg_full:Art 1", "gg_full:Art 146"} <= coordinates:
+            raise ValueError("Incomplete GG snapshot")
+        candidate.replace(target)
+    return {"manifest": manifest, "fetched_live": True}
 
 
 def main() -> int:
-    print("quotelock refresh — only networked step (citation checker, not an approval)")
-    sources = Path.cwd() / "sources"
-    stats = refresh(sources)
-    print(f"manifest entries: {len(stats['manifest'])}; live fetch: {stats['fetched_live']}")
+    try:
+        stats = refresh(Path.cwd() / "sources")
+    except (OSError, ValueError, KeyError, ET.ParseError, zipfile.BadZipFile) as exc:
+        print(f"Refresh failed. Previous snapshot retained. {exc}", file=sys.stderr)
+        return 2
+    print(f"Refreshed GG. Manifest entries: {len(stats['manifest'])}")
     return 0
 
 

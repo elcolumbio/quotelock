@@ -2,18 +2,20 @@
 
 import json
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 
 from quotelock.corpus.loader import build_corpus
-from quotelock.corpus.refresh import write_minimal_gg_fixture
+
+SAMPLE = Path(__file__).parent / "fixtures" / "gg_sample.xml"
 
 
 def test_build_from_sources_and_abort_when_truncated(tmp_path: Path):
     sources = tmp_path / "sources"
     gii = sources / "gii"
     gii.mkdir(parents=True)
-    write_minimal_gg_fixture(gii / "gg_sample.xml")
+    copyfile(SAMPLE, gii / "gg_sample.xml")
     (sources / "manifest.json").write_text(
         json.dumps(
             [
@@ -45,7 +47,7 @@ def test_refuse_ingest_without_rank(tmp_path: Path):
     sources = tmp_path / "sources"
     gii = sources / "gii"
     gii.mkdir(parents=True)
-    write_minimal_gg_fixture(gii / "gg_sample.xml")
+    copyfile(SAMPLE, gii / "gg_sample.xml")
     (sources / "manifest.json").write_text(
         json.dumps(
             [

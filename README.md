@@ -54,8 +54,8 @@ uv run python -m quotelock check-extraction correct
 # optional: create venv + install (pytest via optional dev extra)
 uv sync --extra dev
 
-# only networked step — snapshot GII sample into sources/
-make refresh
+# Optional network update. Skip this to use the bundled snapshot.
+# make refresh
 
 # offline corpus build (aborts if implausibly small)
 make corpus
@@ -64,7 +64,7 @@ make corpus
 echo 'Die Würde des Menschen ist unantastbar.' > /tmp/claim.txt
 make check FILE=/tmp/claim.txt
 
-# stage 2 refute (stub model if no API key)
+# stage 2 checks for one literal match offline
 make refute FILE=/tmp/claim.txt
 
 make html    # self-contained html/index.html
@@ -77,7 +77,9 @@ Reference corpus adapter: **gesetze-im-internet.de** (see `research/RECOMMENDATI
 ## Architecture (two stages)
 
 1. **Stage 1 (deterministic).** Pull checkable anchors (figures, citations, terms) and look them up. Never says “covered” — only passage match or nothing in the corpus.
-2. **Stage 2 (refute).** Model sees **only** the sentence and the presented passages. Answer is an **index into that list**; out-of-list → not covered. Tasked to refute; may not change rank. Stub model ships when no API is configured; the out-of-list path is tested.
+2. **Stage 2 (refute).** The offline checker looks for a complete sentence or numbered item in exactly one passage. Swapped values, ties and more than 20 candidates return `not_covered`. Paraphrases and changes to punctuation can also miss. A custom model can select only an index into the supplied list. The original source fixes the rank.
+
+After upgrading, run `make corpus` to replace any database built with the former demo documents. Each source needs an explicit rank in `sources/manifest.json`. Build failures preserve the previous database.
 
 Findings are **NDJSON** with **citation coordinate + text fingerprint** (not database row ids). Inserting a paragraph must not shift evidence.
 

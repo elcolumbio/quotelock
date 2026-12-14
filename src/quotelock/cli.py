@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from quotelock.check import stage1, stage2
 from quotelock.check.findings import write_ndjson
 from quotelock.corpus import db
 from quotelock.corpus.loader import build_corpus, default_paths
-from quotelock.corpus.refresh import refresh as refresh_sources
+from quotelock.corpus.refresh import main as refresh_main
 
 
 BANNER = "quotelock — citation checker, not an approval. Verbatim or nothing."
@@ -41,14 +43,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         return 2
 
     text = Path(args.file).read_text(encoding="utf-8")
-    conn = db.connect(db_path)
-    findings = stage1.check_text(conn, text)
+    with closing(db.open_corpus(db_path)) as conn:
+        findings = stage1.check_text(conn, text)
 
     if args.refute:
-        model = None
-        if args.force_index is not None:
-            model = stage2.ForcedIndexModel(args.force_index)
-        findings = [stage2.refute(f, model=model) for f in findings]
+        findings = [stage2.refute(f) for f in findings]
 
     for f in findings:
         _print_finding(f)
@@ -57,7 +56,6 @@ def cmd_check(args: argparse.Namespace) -> int:
         write_ndjson(Path(args.out), findings)
         print(f"\nwrote findings → {args.out}")
 
-    conn.close()
     return 0
 
 
@@ -113,13 +111,7 @@ def cmd_corpus(args: argparse.Namespace) -> int:
 
 def cmd_refresh(args: argparse.Namespace) -> int:
     print(BANNER)
-    sources = Path.cwd() / "sources"
-    stats = refresh_sources(sources)
-    print(
-        f"refreshed {len(stats['manifest'])} manifest entries; "
-        f"live_fetch={stats['fetched_live']}"
-    )
-    return 0
+    return refresh_main()
 
 
 def cmd_fresh(args: argparse.Namespace) -> int:
@@ -154,12 +146,6 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(c)
     c.add_argument("file", type=Path)
     c.add_argument("--refute", action="store_true", help="run stage 2 refute pass")
-    c.add_argument(
-        "--force-index",
-        type=int,
-        default=None,
-        help="test helper: force stage2 model to return this index",
-    )
     c.add_argument("--out", type=Path, help="write NDJSON findings")
     c.set_defaults(func=cmd_check)
 
@@ -195,7 +181,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

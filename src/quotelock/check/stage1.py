@@ -12,6 +12,9 @@ from quotelock.check.sentences import extract_anchors, split_sentences
 from quotelock.corpus import db
 
 
+MAX_CANDIDATES = 20
+
+
 OUTCOME_PASSAGE = "passage_match"
 OUTCOME_NOTHING = "nothing_in_corpus"
 OUTCOME_DERIVED = "derived_arithmetic"
@@ -42,13 +45,13 @@ def check_sentence(conn: sqlite3.Connection, sentence: str) -> dict[str, Any]:
         }
 
     anchors = extract_anchors(sentence)
-    passages = db.lookup_by_anchors(conn, anchors) if anchors else []
+    passages = db.lookup_by_anchors(conn, anchors, limit=MAX_CANDIDATES + 1) if anchors else []
 
     # Also try significant verbatim substrings (≥20 chars) if no anchors hit
     if not passages and len(sentence) >= 20:
         # use a distinctive window
         window = sentence[:80].strip()
-        passages = db.lookup_by_anchors(conn, [window[:40]]) if len(window) >= 20 else []
+        passages = db.lookup_by_anchors(conn, [window[:40]], limit=MAX_CANDIDATES + 1) if len(window) >= 20 else []
 
     if not passages:
         return {
@@ -63,7 +66,7 @@ def check_sentence(conn: sqlite3.Connection, sentence: str) -> dict[str, Any]:
 
     # Present passages with ranks; still not "covered" — only passage match
     presented = []
-    for i, p in enumerate(passages):
+    for i, p in enumerate(passages[:MAX_CANDIDATES]):
         presented.append(
             {
                 "index": i,
@@ -87,6 +90,7 @@ def check_sentence(conn: sqlite3.Connection, sentence: str) -> dict[str, Any]:
         "note": "passage match (stage 1 never says covered)",
         "anchors": anchors,
         "passages": presented,
+        "truncated": len(passages) > MAX_CANDIDATES,
         "rank": presented[0]["rank"],  # document rank of top match; model may not change
         "tool": "quotelock stage1 — citation checker, not an approval",
     }
