@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dokumente>
+  <norm>
+    <metadaten>
+      <jurabk>GG</jurabk>
+      <enbez>Art 1</enbez>
+      <titel>Artikel 1</titel>
+    </metadaten>
+    <textdaten>
+      <text>
+        <Content>
+          <P>(1) Die Würde des Menschen ist unantastbar. Sie zu achten und zu schützen ist Verpflichtung aller staatlichen Gewalt.</P>
+          <P>(2) Das Deutsche Volk bekennt sich darum zu unverletzlichen und unveräußerlichen Menschenrechten als Grundlage jeder menschlichen Gemeinschaft, des Friedens und der Gerechtigkeit in der Welt.</P>
+          <P>(3) Die nachfolgenden Grundrechte binden Gesetzgebung, vollziehende Gewalt und Rechtsprechung als unmittelbar geltendes Recht.</P>
+        </Content>
+      </text>
+    </textdaten>
+  </norm>
+  <norm>
+    <metadaten>
+      <jurabk>GG</jurabk>
+      <enbez>Art 2</enbez>
+      <titel>Artikel 2</titel>
+    </metadaten>
+    <textdaten>
+      <text>
+        <Content>
+          <P>(1) Jeder hat das Recht auf die freie Entfaltung seiner Persönlichkeit, soweit er nicht die Rechte anderer verletzt und nicht gegen die verfassungsmäßige Ordnung oder das Sittengesetz verstößt.</P>
+          <P>(2) Jeder hat das Recht auf Leben und körperliche Unversehrtheit. Die Freiheit der Person ist unverletzlich. In diese Rechte darf nur auf Grund eines Gesetzes eingegriffen werden.</P>
+        </Content>
+      </text>
+    </textdaten>
+  </norm>
+  <norm>
+    <metadaten>
+      <jurabk>GG</jurabk>
+      <enbez>Art 20</enbez>
+      <titel>Artikel 20</titel>
+    </metadaten>
+    <textdaten>
+      <text>
+        <Content>
+          <P>(1) Die Bundesrepublik Deutschland ist ein demokratischer und sozialer Bundesstaat.</P>
+          <P>(2) Alle Staatsgewalt geht vom Volke aus. Sie wird vom Volke in Wahlen und Abstimmungen und durch besondere Organe der Gesetzgebung, der vollziehenden Gewalt und der Rechtsprechung ausgeübt.</P>
+          <P>(3) Die Gesetzgebung ist an die verfassungsmäßige Ordnung, die vollziehende Gewalt und die Rechtsprechung sind an Gesetz und Recht gebunden.</P>
+        </Content>
+      </text>
+    </textdaten>
+  </norm>
+  <norm>
+    <metadaten>
+      <jurabk>GG</jurabk>
+      <enbez>§ 45 Demo</enbez>
+      <titel>Demo-Norm mit Enumeration (suite C1 shape)</titel>
+    </metadaten>
+    <textdaten>
+      <text>
+        <Content>
+          <P>Der Leistungsbetrag beträgt je Kalendermonat</P>
+          <P>
+            <DL>
+              <DT>1.</DT>
+              <DD><LA>347 Euro für Pflegegrad 2,</LA></DD>
+              <DT>2.</DT>
+              <DD><LA>599 Euro für Pflegegrad 3,</LA></DD>
+              <DT>3.</DT>
+              <DD><LA>800 Euro für Pflegegrad 4,</LA></DD>
+              <DT>4.</DT>
+              <DD><LA>990 Euro für Pflegegrad 5.</LA></DD>
+            </DL>
+          </P>
+        </Content>
+      </text>
+    </textdaten>
+  </norm>
+</dokumente>
